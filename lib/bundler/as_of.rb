@@ -37,17 +37,14 @@ module Bundler
           queued = []
 
           resolving.each do |dependency|
-            if dependency.name == "bundler"
-              raise(BundlerError, "ERROR: please remove bundler from the Gemfile or gemspec")
-            end
-
+            next if dependency.name == "bundler"
             next if @modified_dependencies.key?(dependency.name)
 
             orig_req = dependency.requirements_list
             release = VersionFinder.new(dependency, as_of_date).resolve
             if release
               warn("NOTE: bundler-as_of: resolving #{dependency.name} #{orig_req} to #{release.version} released on #{release.date}")
-              @modified_dependencies[release.name] = Bundler::Dependency.new(release.name, release.version)
+              @modified_dependencies[release.name] = Bundler::Dependency.new(release.name, "<= #{release.version}")
 
               release.dependencies.each do |transitive_name, transitive_req|
                 transitive_dep = Gem::Dependency.new(transitive_name, transitive_req.split(","))
@@ -126,11 +123,32 @@ module Bundler
       end
 
       def gem_info
-        @gem_info ||= Marshal.load(::URI.parse(gem_url).open.read)
+        @gem_info ||= parse_info_format(::URI.parse(gem_url).open.read)
       end
 
       def gem_url
-        @gem_url ||= "https://rubygems.org/api/v1/dependencies?gems=#{name}"
+        @gem_url ||= "https://rubygems.org/info/#{name}"
+      end
+
+      private
+
+      def parse_info_format(info)
+        info.lines.filter_map do |line|
+          next if line == "---"
+
+          number, _, deps = gem_parser.parse(line)
+
+          {
+            number: number,
+            dependencies: deps.each_with_object({}) do |(name, reqs), memo|
+              memo[name] = reqs.join(",")
+            end
+          }
+        end
+      end
+
+      def gem_parser
+        @gem_parser ||= Gem::Resolver::APISet::GemParser.new
       end
     end
   end
